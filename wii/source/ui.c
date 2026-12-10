@@ -404,7 +404,7 @@ static void render_video_or_status(AppState *app, f32 x, f32 y, f32 w, f32 h, bo
     PlayerStatus pst;
     player_get_status(&pst);
 
-    if (player_draw_video(x, y, w, h)) {
+    if (pst.state == PLAYER_PLAYING && player_draw_video(x, y, w, h)) {
         if (is_pip) {
             // Subtle LIVE indicator in PiP top-left
             gfx_fill_rect(x + 6, y + 6, 42, 13, RGBA(0, 0, 0, 175));

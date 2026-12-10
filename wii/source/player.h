@@ -10,6 +10,7 @@ typedef enum {
     PLAYER_CONNECTING,
     PLAYER_BUFFERING,
     PLAYER_PLAYING,
+    PLAYER_RETRYING,
     PLAYER_ERROR
 } PlayerState;
 

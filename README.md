@@ -6,6 +6,17 @@ Turn a modded Nintendo Wii hooked up to a 4:3 CRT TV into a nostalgic 90s/2000s 
 
 ---
 
+## Stream recovery (v1.4.1)
+
+Both editions automatically retry failed streams with delays of 2, 4, 8, then
+15 seconds. Channel controls stay responsive during recovery, and the retry
+message counts down. Keep your existing `config.ini` when updating. Bridge
+users should update both `WiiTunarrBridge.exe` and their Wii `boot.dol`.
+
+This release also fixes stale queued tunes, socket double-close paths,
+video-only startup and texture-allocation failure handling. Bridge fault
+tests and native C tests pass; physical Wii recovery remains unverified.
+
 ## Features
 
 - **Classic 90s/2000s Cable TV Guide UI** — 4:3 CRT overscan-safe layout, live ticking clock, scrolling EPG time-slot grid, "NOW" indicator bar, and seamless live PiP preview when toggling between Guide and Fullscreen.
@@ -23,7 +34,7 @@ Turn a modded Nintendo Wii hooked up to a 4:3 CRT TV into a nostalgic 90s/2000s 
 
 ### 1. Download the Latest Release
 Grab the prebuilt files from the [**Releases**](https://github.com/AveyCole/WiiTunarr/releases) page:
-- `WiiTunarr-v1.0.0-Wii-SD.zip` — extract `apps/wiitunarr/` to the root of your Wii SD card.
+- `WiiTunarr-v1.4.1-Wii-SD.zip` — extract `apps/wiitunarr/` to the root of your Wii SD card.
 - `WiiTunarrBridge.exe` — run on your Windows PC (requires `ffmpeg` in `PATH` or `ffmpeg.exe` placed right next to `WiiTunarrBridge.exe`).
 
 ### 2. Start the Bridge on Your PC
@@ -57,7 +68,7 @@ Double-click **`WiiTunarrBridge.exe`**:
 
 ## Bridgeless Direct-to-Tunarr Edition (`direct/`)
 
-Want to connect your Wii directly to Tunarr without running `WiiTunarrBridge.exe`? See [direct/README.md](direct/README.md) — extract `WiiTunarrDirect-v1.0.0-Wii-SD.zip` to your SD card, set your Tunarr Transcode Config to **`mpeg2video`** (`640×480` or `480×360`) + **`mp3`** audio, and point the app at your Tunarr IP on port `8000`.
+Want to connect your Wii directly to Tunarr without running `WiiTunarrBridge.exe`? See [direct/README.md](direct/README.md) — extract `WiiTunarrDirect-v1.4.1-Wii-SD.zip` to your SD card, set your Tunarr Transcode Config to **`mpeg2video`** (`640×480` or `480×360`) + **`mp3`** audio, and point the app at your Tunarr IP on port `8000`.
 
 ---
 

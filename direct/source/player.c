@@ -34,6 +34,20 @@
 #define AUD_STACK_SIZE (64 * 1024)
 
 static bool s_inited = false;
+static lwp_t s_control_thread = LWP_THREAD_NULL;
+static mutex_t s_control_mtx;
+static u8 s_control_stack[32 * 1024] __attribute__((aligned(32)));
+static bool s_control_exit, s_want_play;
+static u32 s_request_serial;
+static AppConfig s_request_cfg;
+static char s_request_id[64];
+static int s_request_num;
+static volatile bool s_decoder_done = false;
+static void stop_session(void);
+static void start_session(const AppConfig *cfg, const char *id, int number);
+static void *control_thread_fn(void *arg);
+
+
 
 static lwp_t s_net_thread = LWP_THREAD_NULL;
 static lwp_t s_vid_thread = LWP_THREAD_NULL;
@@ -441,6 +455,15 @@ static void feed_http_body(ChunkDecoder *cd, TsDemuxer *ts, const u8 *data, int 
     }
 }
 
+static void close_stream_socket(int sock) {
+    // Serialize descriptor retirement with supervisor shutdown. A descriptor
+    // must not be reused by a guide fetch between reading it and shutting down.
+    LWP_MutexLock(s_control_mtx);
+    if (s_active_sock == sock) s_active_sock = -1;
+    net_close(sock);
+    LWP_MutexUnlock(s_control_mtx);
+}
+
 static int open_tunarr_stream(const char *ip_str, const char *enc_id, bool use_dot_ts,
                               char *hdr_out, int hdr_cap, int *hdr_len_out, char **body_out) {
     int sock = net_connect_tcp(&s_tune_cfg, 5000);
@@ -467,16 +490,28 @@ static int open_tunarr_stream(const char *ip_str, const char *enc_id, bool use_d
         );
     }
 
-    if (net_send(sock, req, req_len, 0) < 0) {
+    int sent = 0;
+    while (sent < req_len && !s_stop_req) {
+        struct pollsd pfd = { .socket = sock, .events = POLLOUT, .revents = 0 };
+        if (net_poll(&pfd, 1, 1000) <= 0) break;
+        int n = net_send(sock, req + sent, req_len - sent, 0);
+        if (n <= 0) break;
+        sent += n;
+    }
+    if (sent != req_len) {
         net_close(sock);
         return -1;
     }
 
+    LWP_MutexLock(s_control_mtx);
     s_active_sock = sock;
+    LWP_MutexUnlock(s_control_mtx);
     int hlen = 0;
     char *bstart = NULL;
 
+    u64 header_start = gettime();
     while (!s_stop_req && hlen < hdr_cap - 1) {
+        if (ticks_to_millisecs(gettime() - header_start) >= 20000) break;
         struct pollsd pfd;
         pfd.socket = sock;
         pfd.events = POLLIN;
@@ -494,15 +529,13 @@ static int open_tunarr_stream(const char *ip_str, const char *enc_id, bool use_d
     }
 
     if (s_stop_req || !bstart) {
-        if (s_active_sock == sock) s_active_sock = -1;
-        net_close(sock);
+        close_stream_socket(sock);
         return -1;
     }
 
     int code = (strncmp(hdr_out, "HTTP/1.", 7) == 0) ? atoi(hdr_out + 9) : 200;
     if (code != 200) {
-        if (s_active_sock == sock) s_active_sock = -1;
-        net_close(sock);
+        close_stream_socket(sock);
         return -code;
     }
 
@@ -530,6 +563,7 @@ static void *net_thread_fn(void *arg) {
     }
 
     if (sock < 0 || s_stop_req) {
+        if (sock >= 0) close_stream_socket(sock);
         if (!s_stop_req) {
             if (sock < -1) snprintf(msg, sizeof(msg), "TUNARR STREAM HTTP %d", -sock);
             else snprintf(msg, sizeof(msg), "CANNOT REACH TUNARR %s:%u", ip_str, (unsigned)s_tune_cfg.port);
@@ -586,8 +620,7 @@ static void *net_thread_fn(void *arg) {
         feed_http_body(&cd, &ts, rx, (int)r);
     }
 
-    if (s_active_sock == sock) s_active_sock = -1;
-    net_close(sock);
+    close_stream_socket(sock);
     s_net_eof = true;
     return NULL;
 }
@@ -597,34 +630,38 @@ static void *net_thread_fn(void *arg) {
 // ---------------------------------------------------------------------------
 
 static bool ensure_video_textures(int tex_w, int tex_h) {
-    if (s_tex_alloc_w == tex_w && s_tex_alloc_h == tex_h && s_tex_y[0] != NULL) {
-        return true;
+    if (tex_w <= 0 || tex_h <= 0 || tex_w > 1024 || tex_h > 576) {
+        set_status(PLAYER_ERROR, "VIDEO RESOLUTION TOO LARGE FOR WII", 0);
+        return false;
+    }
+    if (s_tex_alloc_w == tex_w && s_tex_alloc_h == tex_h && s_tex_y[0]) return true;
+    // Commit the entire set together. A failed allocation must never leave
+    // new buffers paired with old dimensions or half-null chroma planes.
+    u8 *y[2] = {NULL, NULL}, *cb[2] = {NULL, NULL}, *cr[2] = {NULL, NULL};
+    int y_bytes = tex_w * tex_h, c_bytes = (tex_w / 2) * (tex_h / 2);
+    for (int i = 0; i < 2; i++) {
+        y[i] = memalign(32, y_bytes);
+        cb[i] = memalign(32, c_bytes);
+        cr[i] = memalign(32, c_bytes);
+        if (!y[i] || !cb[i] || !cr[i]) {
+            for (int j = 0; j < 2; j++) { free(y[j]); free(cb[j]); free(cr[j]); }
+            set_status(PLAYER_ERROR, "NOT ENOUGH VIDEO MEMORY", 0);
+            return false;
+        }
     }
     LWP_MutexLock(s_video_mtx);
+    s_has_frame = false;
     for (int i = 0; i < 2; i++) {
-        free(s_tex_y[i]);  s_tex_y[i]  = NULL;
-        free(s_tex_cb[i]); s_tex_cb[i] = NULL;
-        free(s_tex_cr[i]); s_tex_cr[i] = NULL;
+        free(s_tex_y[i]); free(s_tex_cb[i]); free(s_tex_cr[i]);
+        s_tex_y[i] = y[i]; s_tex_cb[i] = cb[i]; s_tex_cr[i] = cr[i];
     }
-    int y_bytes = tex_w * tex_h;
-    int c_bytes = (tex_w / 2) * (tex_h / 2);
-    bool ok = true;
-    for (int i = 0; i < 2; i++) {
-        s_tex_y[i]  = (u8 *)memalign(32, y_bytes);
-        s_tex_cb[i] = (u8 *)memalign(32, c_bytes);
-        s_tex_cr[i] = (u8 *)memalign(32, c_bytes);
-        if (!s_tex_y[i] || !s_tex_cb[i] || !s_tex_cr[i]) ok = false;
-    }
-    if (ok) {
-        s_tex_alloc_w = tex_w;
-        s_tex_alloc_h = tex_h;
-        s_has_frame = false;
-    }
+    s_tex_alloc_w = tex_w;
+    s_tex_alloc_h = tex_h;
     LWP_MutexUnlock(s_video_mtx);
-    return ok;
+    return true;
 }
 
-static void *vid_thread_fn(void *arg) {
+static void *decode_video_session(void *arg) {
     (void)arg;
 
     // Wait for initial video ES data
@@ -844,6 +881,102 @@ static void *aud_thread_fn(void *arg) {
     return NULL;
 }
 
+static void *vid_thread_fn(void *arg) {
+    decode_video_session(arg);
+    mem_barrier();
+    s_decoder_done = true;
+    return NULL;
+}
+
+// The supervisor is the sole owner of session teardown and retries. The UI
+// only posts requests, so a failed connection cannot block channel surfing.
+static void *control_thread_fn(void *arg) {
+    (void)arg;
+    u32 serial = 0;
+    unsigned failures = 0;
+    bool active = false;
+    u64 retry_at = 0, healthy_since = 0, progress_at = 0;
+    u32 last_frames = 0;
+    unsigned countdown = 0;
+    char failure_reason[96] = "";
+    for (;;) {
+        AppConfig cfg;
+        char id[64];
+        int number;
+        LWP_MutexLock(s_control_mtx);
+        bool quit = s_control_exit, wanted = s_want_play;
+        u32 request = s_request_serial;
+        cfg = s_request_cfg;
+        snprintf(id, sizeof(id), "%s", s_request_id);
+        number = s_request_num;
+        LWP_MutexUnlock(s_control_mtx);
+        if (quit) break;
+        if (request != serial) {
+            stop_session();
+            serial = request;
+            failures = 0;
+            active = false;
+            retry_at = 0;
+            healthy_since = 0;
+            // Teardown may have taken time. Re-read the mailbox before opening
+            // anything: HOME or a newer channel may have arrived during joins.
+            continue;
+        }
+        if (!wanted) { usleep(10000); continue; }
+        u64 retry_check_tick = gettime();
+        if (!active && retry_at > retry_check_tick) {
+            unsigned remaining = (unsigned)((ticks_to_millisecs(retry_at - retry_check_tick) + 999) / 1000);
+            if (remaining != countdown) {
+                countdown = remaining;
+                char msg[96];
+                snprintf(msg, sizeof(msg), "RETRY IN %us: %.64s", countdown, failure_reason);
+                set_status(PLAYER_RETRYING, msg, 0);
+            }
+        }
+        if (!active && gettime() >= retry_at) {
+            start_session(&cfg, id, number);
+            active = true;
+            healthy_since = 0;
+            progress_at = gettime();
+            last_frames = 0;
+        }
+        if (active) {
+            PlayerStatus status;
+            player_get_status(&status);
+            if (status.frames_decoded != last_frames) {
+                progress_at = gettime();
+                last_frames = status.frames_decoded;
+            }
+            if (ticks_to_secs(gettime() - progress_at) >= (last_frames ? 30 : 60)) {
+                set_status(PLAYER_ERROR, "NO VIDEO FROM CHANNEL", 0);
+                player_get_status(&status);
+            }
+            if (status.state == PLAYER_ERROR || s_net_eof || s_decoder_done) {
+                char reason[96];
+                snprintf(reason, sizeof(reason), "%s", status.status_text[0] ? status.status_text : "SIGNAL LOST");
+                stop_session();
+                active = false;
+                // Back off indefinitely, capped at 15s. A different channel
+                // request resets the delay immediately.
+                if (failures < 4) failures++;
+                unsigned delay = failures < 4 ? (1U << failures) : 15;
+                retry_at = gettime() + millisecs_to_ticks(delay * 1000);
+                countdown = delay;
+                snprintf(failure_reason, sizeof(failure_reason), "%s", reason);
+                char msg[96];
+                snprintf(msg, sizeof(msg), "RETRY IN %us: %.64s", delay, reason);
+                set_status(PLAYER_RETRYING, msg, 0);
+            } else if (status.state == PLAYER_PLAYING) {
+                if (!healthy_since) healthy_since = gettime();
+                if (ticks_to_secs(gettime() - healthy_since) >= 30) failures = 0;
+            }
+        }
+        usleep(10000);
+    }
+    stop_session();
+    return NULL;
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -877,19 +1010,31 @@ void player_init(void) {
     }
 
     s_inited = true;
+    LWP_MutexInit(&s_control_mtx, false);
+    s_control_exit = false;
+    s_want_play = false;
+    s_request_serial = 0;
+    if (!s_vid_ring || !s_aud_ring || !s_pcm_ring || !s_net_stack || !s_vid_stack || !s_aud_stack) {
+        set_status(PLAYER_ERROR, "NOT ENOUGH MEMORY FOR PLAYBACK", 0);
+        return;
+    }
+    if (LWP_CreateThread(&s_control_thread, control_thread_fn, NULL,
+                         s_control_stack, sizeof(s_control_stack), 58) < 0) {
+        s_control_thread = LWP_THREAD_NULL;
+        set_status(PLAYER_ERROR, "PLAYBACK WORKER FAILED", 0);
+    }
 }
 
-void player_stop(void) {
+static void stop_session(void) {
     if (!s_inited) return;
 
     s_stop_req = true;
     s_audio_ready = false;
 
+    LWP_MutexLock(s_control_mtx);
     int sock = s_active_sock;
-    if (sock >= 0) {
-        s_active_sock = -1;
-        net_close(sock);
-    }
+    if (sock >= 0) net_shutdown(sock, SHUT_RDWR);
+    LWP_MutexUnlock(s_control_mtx);
 
     if (s_net_thread != LWP_THREAD_NULL) { LWP_JoinThread(s_net_thread, NULL); s_net_thread = LWP_THREAD_NULL; }
     if (s_vid_thread != LWP_THREAD_NULL) { LWP_JoinThread(s_vid_thread, NULL); s_vid_thread = LWP_THREAD_NULL; }
@@ -899,6 +1044,7 @@ void player_stop(void) {
     s_aud_head = s_aud_tail = 0;
     s_pcm_head = s_pcm_tail = 0;
     s_net_eof = false;
+    s_decoder_done = false;
     s_stop_req = false;
 
     LWP_MutexLock(s_video_mtx);
@@ -917,7 +1063,17 @@ void player_stop(void) {
 
 void player_shutdown(void) {
     if (!s_inited) return;
-    player_stop();
+    LWP_MutexLock(s_control_mtx);
+    s_control_exit = true;
+    LWP_MutexUnlock(s_control_mtx);
+    if (s_control_thread != LWP_THREAD_NULL) {
+        LWP_JoinThread(s_control_thread, NULL);
+        s_control_thread = LWP_THREAD_NULL;
+    } else {
+        stop_session();
+    }
+
+
 
     if (s_voice) {
         AESND_SetVoiceStop(s_voice, true);
@@ -937,14 +1093,14 @@ void player_shutdown(void) {
     free(s_vid_stack); s_vid_stack = NULL;
     free(s_aud_stack); s_aud_stack = NULL;
 
+    LWP_MutexDestroy(s_control_mtx);
     LWP_MutexDestroy(s_video_mtx);
     LWP_MutexDestroy(s_status_mtx);
     s_inited = false;
 }
 
-void player_tune(const AppConfig *cfg, const char *channel_id, int channel_num) {
-    if (!s_inited || !channel_id || !channel_id[0]) return;
-    player_stop();
+static void start_session(const AppConfig *cfg, const char *channel_id, int channel_num) {
+    s_decoder_done = false;
 
     s_tune_cfg = *cfg;
     snprintf(s_tune_ch_id, sizeof(s_tune_ch_id), "%s", channel_id);
@@ -966,9 +1122,40 @@ void player_tune(const AppConfig *cfg, const char *channel_id, int channel_num) 
     s_pcm_head = s_pcm_tail = 0;
     s_audio_ready = false;
 
-    LWP_CreateThread(&s_net_thread, net_thread_fn, NULL, s_net_stack, NET_STACK_SIZE, 56);
-    LWP_CreateThread(&s_aud_thread, aud_thread_fn, NULL, s_aud_stack, AUD_STACK_SIZE, 54);
-    LWP_CreateThread(&s_vid_thread, vid_thread_fn, NULL, s_vid_stack, VID_STACK_SIZE, 48);
+    if (LWP_CreateThread(&s_net_thread, net_thread_fn, NULL, s_net_stack, NET_STACK_SIZE, 56) < 0) {
+        s_net_thread = LWP_THREAD_NULL;
+        set_status(PLAYER_ERROR, "PLAYBACK WORKER FAILED", 0);
+        return;
+    }
+    if (LWP_CreateThread(&s_aud_thread, aud_thread_fn, NULL, s_aud_stack, AUD_STACK_SIZE, 54) < 0) {
+        s_aud_thread = LWP_THREAD_NULL;
+        set_status(PLAYER_ERROR, "PLAYBACK WORKER FAILED", 0);
+        return;
+    }
+    if (LWP_CreateThread(&s_vid_thread, vid_thread_fn, NULL, s_vid_stack, VID_STACK_SIZE, 48) < 0) {
+        s_vid_thread = LWP_THREAD_NULL;
+        set_status(PLAYER_ERROR, "PLAYBACK WORKER FAILED", 0);
+        return;
+    }
+}
+
+void player_tune(const AppConfig *cfg, const char *channel_id, int channel_num) {
+    if (!s_inited || !cfg || !channel_id || !channel_id[0] || s_control_thread == LWP_THREAD_NULL) return;
+    LWP_MutexLock(s_control_mtx);
+    s_request_cfg = *cfg;
+    snprintf(s_request_id, sizeof(s_request_id), "%s", channel_id);
+    s_request_num = channel_num;
+    s_want_play = true;
+    s_request_serial++;
+    LWP_MutexUnlock(s_control_mtx);
+}
+
+void player_stop(void) {
+    if (!s_inited) return;
+    LWP_MutexLock(s_control_mtx);
+    s_want_play = false;
+    s_request_serial++;
+    LWP_MutexUnlock(s_control_mtx);
 }
 
 void player_set_muted(bool muted) {

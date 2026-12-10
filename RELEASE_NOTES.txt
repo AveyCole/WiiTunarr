@@ -1,0 +1,88 @@
+WiiTunarr Stream Recovery 1.4.1
+
+FOLLOW-UP FIXES
+- Re-read the latest tune/stop/shutdown request after thread teardown, avoiding
+  a stale channel starting while a newer controller request is pending.
+- Retry messages now count down instead of displaying a fixed delay.
+- Video-only bridge streams can show their first frame without waiting for
+  an audio prebuffer that will never exist.
+- Texture allocation failures preserve the complete previous buffer set and
+  dimensions. Invalid oversized textures are rejected before allocation.
+- Forced encoder termination is followed by a bounded wait to reap it.
+
+INSTALL
+Use the same version you are already using:
+- Bridge version: replace SD:/apps/wiitunarr/boot.dol, meta.xml and icon.png
+  using SD/apps/wiitunarr in this package. Close the old Windows bridge and
+  replace it with WiiTunarr/bridge/WiiTunarrBridge.exe. Keep bridge.ini.
+- Direct version: replace SD:/apps/wiitunarr_direct/boot.dol, meta.xml and
+  icon.png using SD/apps/wiitunarr_direct. No Windows bridge is needed.
+- Dolphin: open the matching WiiTunarr/wii/boot.dol or
+  WiiTunarrDirect/wii/boot.dol.
+Keep your existing config.ini. This package does not contain a replacement.
+
+FIXES
+- Playback retries automatically after disconnects, server errors, startup
+  failures, decoder exits, and missing video progress. Retry delays are
+  2, 4, 8, then 15 seconds and remain capped at 15 seconds. Thirty seconds of
+  healthy playback resets the backoff. There is no retry-count limit.
+- Tuning and playback-thread teardown run in a dedicated supervisor, keeping
+  controller input and the guide responsive during recovery.
+- Choosing another channel replaces the pending tune and resets its retry
+  delay. A pending connection can still take its bounded timeout to finish.
+- Stream-header reads now have deadlines instead of waiting forever.
+- Socket teardown uses shutdown to wake the reader; only the reader closes
+  its socket. Descriptor retirement is serialized to avoid double-close and
+  accidental shutdown of a reused descriptor.
+- A failed stream shows the recovery message instead of a frozen frame with
+  a misleading LIVE indicator.
+- Buffer allocation and playback-thread creation failures are checked.
+- Bridge startup and output watchdogs terminate stalled FFmpeg processes.
+  Startup allows 30 seconds per candidate; live output allows 15 seconds idle.
+- HLS/MPEG-TS fallback is retained, with request ownership preventing an old
+  request's fallback from replacing a newer channel.
+- The bridge waits for actual output before replying HTTP 200, returns
+  502/504 when startup fails, and keeps a bounded recent FFmpeg error log.
+
+BASELINE
+Built from the updated handoff ZIP supplied in this chat, not the older 1.1
+release. The attachment's direct hardware-audio-clock sync, AV sync control,
+CRT crop/low-resolution defaults, display changes, discovery and Direct
+streamMode=mpegts request are preserved. Both app variants are rebuilt.
+Custom Homebrew icons and a custom Windows EXE icon are included.
+
+VERIFIED
+- Bridge and Direct boot.dol rebuilt with devkitPPC/libogc.
+- Standalone Windows bridge rebuilt with PyInstaller.
+- Nine regression tests passed: failed encoder startup, startup timeout,
+  output stall after startup, recovery to a working stream, alternate
+  stream-mode fallback, superseded-request protection, concurrent tuning,
+  guide bounds, timestamps and HTTP responses.
+- Native C supervisor tests passed eight virtual-clock scenarios for each
+  version: capped backoff, reset after healthy playback, latest channel wins,
+  shutdown during teardown, startup/video stalls, channel change during retry,
+  and stopping during retry. These execute the production supervisor function
+  with mocked platform calls, not a separate reimplementation.
+- Native C texture tests injected all six allocation failures in both
+  versions, verified preserved buffers, successful recovery and zero leaks.
+- Native render-gate test confirms video-only first frames can render while
+  audio streams still wait for prebuffering.
+- Packaged EXE smoke test: demo guide, MPEG-PS output and health after client
+  disconnect. Test processes were cleaned up by exact executable path.
+- Existing local Tunarr: 20 channels and 145 guide entries loaded. A live
+  channel transcoded to MPEG-1 448x336 with 48kHz MP2 audio, checked by ffprobe.
+- Direct build warnings are in libogc aesndlib callback casts.
+
+LIMITS
+Physical Wii/Dolphin playback and automatic retry timing have not been run
+on a console/emulator here. Build success and bridge fault tests do not
+substitute for a hardware playback test. Unsupported H.264/HEVC video in
+Direct still requires a Wii-compatible Tunarr profile; retries cannot decode
+an unsupported codec. FFmpeg remains an external bridge prerequisite.
+
+SOURCE AND EVIDENCE
+Both application folders include source and build scripts.
+Bridge tests: python -m unittest discover -s WiiTunarr/bridge -p test_bridge.py -v
+verification/ contains build, regression, packaged smoke and live-stream logs.
+CODEX_HANDOFF.md is the original historical handoff, not this release's record.
+SHA256SUMS.txt covers all package files except itself.

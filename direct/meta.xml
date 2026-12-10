@@ -2,7 +2,7 @@
 <app version="1">
   <name>WiiTunarr Direct</name>
   <coder>WiiTunarr</coder>
-  <version>1.0.0</version>
+  <version>1.4.1</version>
   <release_date>202612090000</release_date>
   <short_description>Bridgeless 4:3 CRT Cable Guide for Tunarr</short_description>
   <long_description>Connect your Nintendo Wii directly to Tunarr with no PC bridge! Features a classic 90s/2000s Cable TV Guide, streaming XMLTV EPG, native MPEG-TS demuxer, libmpeg2 MPEG-1/MPEG-2 video decoding with hardware GX YUV shaders, and libmad MP1/MP2/MP3 AESND audio.</long_description>
