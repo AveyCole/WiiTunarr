@@ -1,0 +1,21 @@
+# Build outputs & binaries (distributed via GitHub Releases)
+wii/build/
+wii/boot.elf
+wii/boot.elf.map
+wii/boot.dol
+direct/build/
+direct/boot.elf
+direct/boot.elf.map
+direct/boot.dol
+bridge/_pyinstaller_build/
+bridge/WiiTunarrBridge.exe
+bridge/bridge.ini
+bridge/__pycache__/
+*.pyc
+
+# Local / release staging
+_release/
+CODEX_HANDOFF.md
+*.zip
+.DS_Store
+Thumbs.db

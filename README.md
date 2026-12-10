@@ -1,0 +1,96 @@
+# WiiTunarr
+
+**A 4:3 CRT Cable TV Guide & live channel streamer for the Nintendo Wii and [Tunarr](https://tunarr.com/).**
+
+Turn a modded Nintendo Wii hooked up to a 4:3 CRT TV into a nostalgic 90s/2000s cable box for your Tunarr channels—complete with a scrolling Electronic Program Guide (EPG), live Picture-in-Picture (PiP) preview, `+`/`-` channel surfing, retro OSD info banner, and hardware-accelerated GX YUV video rendering.
+
+---
+
+## Features
+
+- **Classic 90s/2000s Cable TV Guide UI** — 4:3 CRT overscan-safe layout, live ticking clock, scrolling EPG time-slot grid, "NOW" indicator bar, and seamless live PiP preview when toggling between Guide and Fullscreen.
+- **Hardware GX YUV→RGB Pipeline** — 7-stage Wii GX TEV BT.601 shader renders planar YUV420p frames directly on the Wii GPU with zero CPU color conversion.
+- **Direct 48 kHz Hardware Audio DMA** — Lock-free `AUDIO_InitDMA` playback clocked to the Wii's hardware 48 kHz DAC, with live `±50 ms` A/V sync trim (`Left`/`Right` in Fullscreen).
+- **Zero-IP Auto-Discovery** — Both the PC companion bridge (auto-discovers Tunarr on `localhost` or LAN) and the Wii app (UDP LAN broadcast discovery) connect automatically without manual IP entry.
+- **4:3 CRT Aspect Modes** — Toggle **`4:3 CROP`** (cleanly strips Tunarr's 16:9 pillarboxes so 4:3 cartoons/shows fill your CRT glass edge-to-edge), **`4:3 FIT`**, or **`4:3 STRETCH`** anytime with button `2`.
+- **Two Editions Included**:
+  - **Bridged (`wii/` + `bridge/`) — Recommended:** Keeps your main Tunarr HD/4K H.264/HEVC settings completely untouched for modern devices while streaming Wii-optimized MPEG-1/MP2 via `WiiTunarrBridge.exe`.
+  - **Bridgeless (`direct/`) — Experimental:** Connects directly to Tunarr (`:8000`) over native MPEG-TS with `libmpeg2` (MPEG-2) + `libmad` (MP3/MP2) when Tunarr is configured with an SD `mpeg2video` + `mp3` transcode profile.
+
+---
+
+## Quick Start (Recommended Bridged Edition)
+
+### 1. Download the Latest Release
+Grab the prebuilt files from the [**Releases**](https://github.com/AveyCole/WiiTunarr/releases) page:
+- `WiiTunarr-v1.0.0-Wii-SD.zip` — extract `apps/wiitunarr/` to the root of your Wii SD card.
+- `WiiTunarrBridge.exe` — run on your Windows PC (requires `ffmpeg` in `PATH` or `ffmpeg.exe` placed right next to `WiiTunarrBridge.exe`).
+
+### 2. Start the Bridge on Your PC
+Double-click **`WiiTunarrBridge.exe`**:
+- Automatically finds your Tunarr server on `localhost` or your local `/24` network and saves it to `bridge.ini`.
+- Responds to automatic Wii LAN discovery pings on UDP port `8099`.
+- *(Allow it through Windows Defender Firewall when prompted so your Wii can connect over Wi-Fi.)*
+- Want to test before setting up Tunarr? Run `WiiTunarrBridge.exe --demo` for 8 simulated 90s cable channels!
+
+### 3. Launch on Your Wii (or Dolphin)
+- **Real Wii**: Open **The Homebrew Channel** → launch **WiiTunarr**. It automatically finds `WiiTunarrBridge.exe` on your LAN and loads your Tunarr guide!
+- **Dolphin Emulator**: Open `boot.dol` directly — it defaults to `127.0.0.1:8099` and connects right away.
+
+---
+
+## Controls
+
+| Action | Wii Remote | Classic Controller | GameCube Controller |
+|---|---|---|---|
+| Browse channels / time slots | D-Pad | D-Pad | D-Pad |
+| Watch channel / Fullscreen / Toggle OSD | `A` | `A` | `A` |
+| Toggle Guide ↔ Fullscreen TV | `B` | `B` | `B` or `START` |
+| Channel Surf Up / Down | `+` / `-` | `+` / `-` or `R` / `L` | `R` / `L` |
+| Live A/V Sync Trim (`±50 ms`, Fullscreen) | `Left` / `Right` | `Left` / `Right` | `Left` / `Right` |
+| Bridge Setup / Auto-Find / IP Editor | `1` | `X` | `X` |
+| Cycle 4:3 Aspect (`CROP` / `FIT` / `STRETCH`) | `2` | `Y` | `Y` |
+| Mute / Unmute Audio | — | `ZL` / `ZR` | `Z` |
+| Exit to Homebrew Channel | `HOME` | `HOME` | `L + R + START` |
+
+---
+
+## Bridgeless Direct-to-Tunarr Edition (`direct/`)
+
+Want to connect your Wii directly to Tunarr without running `WiiTunarrBridge.exe`? See [direct/README.md](direct/README.md) — extract `WiiTunarrDirect-v1.0.0-Wii-SD.zip` to your SD card, set your Tunarr Transcode Config to **`mpeg2video`** (`640×480` or `480×360`) + **`mp3`** audio, and point the app at your Tunarr IP on port `8000`.
+
+---
+
+## Building from Source
+
+### Prerequisites
+- [devkitPro](https://devkitpro.org/) with **devkitPPC** and **libogc**
+- Python 3.10+ (and `pyinstaller` only if packaging `WiiTunarrBridge.exe`)
+
+### Build Wii Homebrew (`boot.dol`)
+On Windows PowerShell (with `C:\devkitPro`):
+```powershell
+# Bridged edition
+powershell -ExecutionPolicy Bypass -File wii\build.ps1
+
+# Bridgeless edition
+powershell -ExecutionPolicy Bypass -File direct\build.ps1
+```
+Or with `make` (MSYS2 / Linux / macOS with `DEVKITPRO` & `DEVKITPPC` set):
+```bash
+cd wii && make
+# or
+cd direct && make
+```
+
+### Build Windows Bridge (`WiiTunarrBridge.exe`)
+```powershell
+powershell -ExecutionPolicy Bypass -File bridge\build_bridge_exe.ps1
+```
+
+---
+
+## License & Credits
+- WiiTunarr & Companion Bridge: [MIT License](LICENSE)
+- MPEG-1/MP2 decoding in `wii/`: [PL_MPEG](https://github.com/phoboslab/pl_mpeg) (MIT)
+- MPEG-2/MP3 decoding in `direct/`: `libmpeg2` (GPL-2.0) & `libmad` via `libogc` (GPL-2.0)
