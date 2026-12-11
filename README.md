@@ -1,5 +1,7 @@
 # WiiTunarr
 
+[Support on Ko-fi](https://ko-fi.com/aveycole) | [Buy Me a Coffee](https://buymeacoffee.com/aveycole)
+
 **A 4:3 CRT Cable TV Guide & live channel streamer for the Nintendo Wii and [Tunarr](https://tunarr.com/).**
 
 Turn a modded Nintendo Wii hooked up to a 4:3 CRT TV into a nostalgic 90s/2000s cable box for your Tunarr channels—complete with a scrolling Electronic Program Guide (EPG), live Picture-in-Picture (PiP) preview, `+`/`-` channel surfing, retro OSD info banner, and hardware-accelerated GX YUV video rendering.
@@ -105,3 +107,12 @@ powershell -ExecutionPolicy Bypass -File bridge\build_bridge_exe.ps1
 - WiiTunarr & Companion Bridge: [MIT License](LICENSE)
 - MPEG-1/MP2 decoding in `wii/`: [PL_MPEG](https://github.com/phoboslab/pl_mpeg) (MIT)
 - MPEG-2/MP3 decoding in `direct/`: `libmpeg2` (GPL-2.0) & `libmad` via `libogc` (GPL-2.0)
+
+## Support
+<p align="center">
+  <img src="assets/cheddar-butt.jpg" width="260" alt="Gray and white cat yawning among dry oak leaves"><br>
+  <em>Cheddar Butt</em>
+</p>
+<p align="center">
+  <a href="https://ko-fi.com/aveycole">Support on Ko-fi</a> | <a href="https://buymeacoffee.com/aveycole">Buy Me a Coffee</a>
+</p>
