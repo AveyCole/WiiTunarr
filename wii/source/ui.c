@@ -699,9 +699,9 @@ static void render_settings_view(AppState *app) {
 
     // Status info
     char net_line[96];
-    snprintf(net_line, sizeof(net_line), "WII IP: %s   |   SD CARD: %s",
+    snprintf(net_line, sizeof(net_line), "WII IP: %s   |   SAVES: %s",
              app->net_ok ? app->wii_ip : "NOT CONNECTED",
-             app->cfg.sd_available ? "READY" : "NONE (RAM ONLY)");
+             config_storage_label(&app->cfg));
     gfx_text_clipped(mx + 16, my + 40, mw - 32, 1.0f, COL_CYAN, net_line);
 
     if (app->guide.error_msg[0]) {

@@ -1,5 +1,8 @@
 #include "config.h"
 #include <fat.h>
+#include <malloc.h>
+#include <ogc/es.h>
+#include <ogc/isfs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,20 +60,9 @@ static void trim_line(char *s) {
     }
 }
 
-bool config_load(AppConfig *cfg) {
-    config_init_defaults(cfg);
-    cfg->sd_available = fatInitDefault();
-    if (!cfg->sd_available) {
-        return false;
-    }
-
-    FILE *fp = fopen(CONFIG_PATH, "r");
-    if (!fp) {
-        return false;
-    }
-
-    char line[256];
-    while (fgets(line, sizeof(line), fp)) {
+static void parse_config_text(AppConfig *cfg, char *text) {
+    char *save = NULL;
+    for (char *line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         trim_line(line);
         if (line[0] == '\0' || line[0] == '#' || line[0] == ';') continue;
         char *eq = strchr(line, '=');
@@ -104,31 +96,123 @@ bool config_load(AppConfig *cfg) {
             snprintf(cfg->last_channel_id, sizeof(cfg->last_channel_id), "%s", val);
         }
     }
+}
 
+static int format_config_text(const AppConfig *cfg, char *out, int out_size) {
+    char ip_str[32];
+    config_format_ip(cfg, ip_str, sizeof(ip_str));
+    return snprintf(out, out_size,
+                    "# WiiTunarr Configuration\n"
+                    "host=%s\n"
+                    "port=%u\n"
+                    "aspect=%s\n"
+                    "res=%s\n"
+                    "av_sync_ms=%d\n"
+                    "last_channel=%s\n",
+                    ip_str, (unsigned)cfg->port, config_aspect_str(cfg->aspect),
+                    config_res_str(cfg->res), cfg->av_sync_ms, cfg->last_channel_id);
+}
+
+/* ---- Wii NAND (channel save folder) ---------------------------------- */
+
+static bool running_as_channel(void) {
+    u64 tid = 0;
+    return ES_GetTitleID(&tid) >= 0 && tid == WIITUNARR_CHANNEL_TID;
+}
+
+static bool nand_read_text(char *out, int out_size) {
+    s32 fd = ISFS_Open(CONFIG_NAND_PATH, ISFS_OPEN_READ);
+    if (fd < 0) return false;
+    static fstats st __attribute__((aligned(32)));
+    bool ok = false;
+    if (ISFS_GetFileStats(fd, &st) >= 0 && st.file_length > 0) {
+        u32 len = st.file_length;
+        if (len > (u32)(out_size - 1)) len = (u32)(out_size - 1);
+        u8 *buf = (u8 *)memalign(32, (len + 31) & ~31u);
+        if (buf) {
+            s32 r = ISFS_Read(fd, buf, len);
+            if (r > 0) {
+                memcpy(out, buf, (size_t)r);
+                out[r] = '\0';
+                ok = true;
+            }
+            free(buf);
+        }
+    }
+    ISFS_Close(fd);
+    return ok;
+}
+
+static bool nand_write_text(const char *text, int len) {
+    ISFS_CreateDir(CONFIG_NAND_DIR, 0, ISFS_OPEN_RW, ISFS_OPEN_RW, 0); /* normally exists already */
+    ISFS_Delete(CONFIG_NAND_PATH);
+    if (ISFS_CreateFile(CONFIG_NAND_PATH, 0, ISFS_OPEN_RW, ISFS_OPEN_RW, 0) < 0) return false;
+    s32 fd = ISFS_Open(CONFIG_NAND_PATH, ISFS_OPEN_WRITE);
+    if (fd < 0) return false;
+    u8 *buf = (u8 *)memalign(32, ((u32)len + 31) & ~31u);
+    bool ok = false;
+    if (buf) {
+        memcpy(buf, text, (size_t)len);
+        ok = ISFS_Write(fd, buf, (u32)len) == len;
+        free(buf);
+    }
+    ISFS_Close(fd);
+    return ok;
+}
+
+/* ---- SD card ---------------------------------------------------------- */
+
+static bool sd_read_text(char *out, int out_size) {
+    FILE *fp = fopen(CONFIG_PATH, "r");
+    if (!fp) return false;
+    size_t n = fread(out, 1, (size_t)(out_size - 1), fp);
+    out[n] = '\0';
     fclose(fp);
-    return true;
+    return n > 0;
+}
+
+static bool sd_write_text(const char *text, int len) {
+    mkdir("sd:/apps", 0777);
+    mkdir("sd:/apps/wiitunarr", 0777);
+    FILE *fp = fopen(CONFIG_PATH, "w");
+    if (!fp) return false;
+    bool ok = fwrite(text, 1, (size_t)len, fp) == (size_t)len;
+    fclose(fp);
+    return ok;
+}
+
+const char *config_storage_label(const AppConfig *cfg) {
+    if (cfg->nand_available) return "WII MEMORY";
+    if (cfg->sd_available) return "SD CARD";
+    return "NONE (RAM ONLY)";
+}
+
+bool config_load(AppConfig *cfg) {
+    config_init_defaults(cfg);
+    cfg->sd_available = fatInitDefault();
+    cfg->nand_available = running_as_channel() && ISFS_Initialize() >= 0;
+
+    static char text[2048];
+    /* Channel: its own NAND copy wins; an SD config.ini is picked up once
+     * (e.g. carried over from the Homebrew Channel version). */
+    if (cfg->nand_available && nand_read_text(text, sizeof(text))) {
+        parse_config_text(cfg, text);
+        return true;
+    }
+    if (cfg->sd_available && sd_read_text(text, sizeof(text))) {
+        parse_config_text(cfg, text);
+        return true;
+    }
+    return false;
 }
 
 bool config_save(const AppConfig *cfg) {
-    if (!cfg->sd_available) return false;
+    static char text[2048];
+    int len = format_config_text(cfg, text, sizeof(text));
+    if (len <= 0 || len >= (int)sizeof(text)) return false;
 
-    mkdir("sd:/apps", 0777);
-    mkdir("sd:/apps/wiitunarr", 0777);
-
-    FILE *fp = fopen(CONFIG_PATH, "w");
-    if (!fp) return false;
-
-    char ip_str[32];
-    config_format_ip(cfg, ip_str, sizeof(ip_str));
-
-    fprintf(fp, "# WiiTunarr Configuration\n");
-    fprintf(fp, "host=%s\n", ip_str);
-    fprintf(fp, "port=%u\n", (unsigned)cfg->port);
-    fprintf(fp, "aspect=%s\n", config_aspect_str(cfg->aspect));
-    fprintf(fp, "res=%s\n", config_res_str(cfg->res));
-    fprintf(fp, "av_sync_ms=%d\n", cfg->av_sync_ms);
-    fprintf(fp, "last_channel=%s\n", cfg->last_channel_id);
-
-    fclose(fp);
-    return true;
+    bool ok = false;
+    if (cfg->nand_available) ok |= nand_write_text(text, len);
+    if (cfg->sd_available)   ok |= sd_write_text(text, len);
+    return ok;
 }

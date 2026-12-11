@@ -36,7 +36,8 @@ tests and native C tests pass; physical Wii recovery remains unverified.
 
 ### 1. Download the Latest Release
 Grab the prebuilt files from the [**Releases**](https://github.com/AveyCole/WiiTunarr/releases) page:
-- `WiiTunarr-v1.4.1-Wii-SD.zip` — extract `apps/wiitunarr/` to the root of your Wii SD card.
+- `WiiTunarr-v1.5.0-Wii-SD.zip` — extract `apps/wiitunarr/` to the root of your Wii SD card.
+- `WiiTunarr_Channel_TUNR.wad` — *optional* Wii Menu channel (see [Wii Menu Channel](#wii-menu-channel)).
 - `WiiTunarrBridge.exe` — run on your Windows PC (requires `ffmpeg` in `PATH` or `ffmpeg.exe` placed right next to `WiiTunarrBridge.exe`).
 
 ### 2. Start the Bridge on Your PC
@@ -49,6 +50,11 @@ Double-click **`WiiTunarrBridge.exe`**:
 ### 3. Launch on Your Wii (or Dolphin)
 - **Real Wii**: Open **The Homebrew Channel** → launch **WiiTunarr**. It automatically finds `WiiTunarrBridge.exe` on your LAN and loads your Tunarr guide!
 - **Dolphin Emulator**: Open `boot.dol` directly — it defaults to `127.0.0.1:8099` and connects right away.
+
+### Wii Menu Channel
+`WiiTunarr_Channel_TUNR.wad` puts WiiTunarr on the Wii Menu as its own channel. The app is stored inside the channel, so it **runs with no SD card inserted**. Settings (bridge IP, aspect, resolution, A/V sync, last channel) are saved in the channel's own save data in Wii memory; if an SD card with an existing `config.ini` is inserted the first time, those settings are carried over.
+
+Install it with a WAD manager that accepts homebrew WADs (for example YAWM ModMii Edition). To remove it, uninstall it from the WAD manager or delete the channel in **Wii Options → Data Management → Channels**.
 
 ---
 
@@ -94,6 +100,12 @@ Or with `make` (MSYS2 / Linux / macOS with `DEVKITPRO` & `DEVKITPPC` set):
 cd wii && make
 # or
 cd direct && make
+```
+
+### Build the Wii Menu Channel (`WiiTunarr_Channel_TUNR.wad`)
+Needs `pip install pycryptodome pillow`. Uses the [Nintendoesn't](https://github.com/AveyCole/Nintendoesnt) channel WAD as the template (NAND loader and banner layout):
+```powershell
+py channel\build_wad.py Nintendoesnt_Channel_NDNT.wad wii\boot.dol WiiTunarr_Channel_TUNR.wad
 ```
 
 ### Build Windows Bridge (`WiiTunarrBridge.exe`)

@@ -11,6 +11,8 @@ bridge/_pyinstaller_build/
 bridge/WiiTunarrBridge.exe
 bridge/bridge.ini
 bridge/__pycache__/
+channel/*.wad
+channel/__pycache__/
 *.pyc
 
 # Local / release staging

@@ -2,8 +2,8 @@
 <app version="1">
   <name>WiiTunarr</name>
   <coder>WiiTunarr</coder>
-  <version>1.4.1</version>
-  <release_date>202612090000</release_date>
+  <version>1.5.0</version>
+  <release_date>202612110000</release_date>
   <short_description>4:3 CRT Cable TV Guide for Tunarr</short_description>
   <long_description>Stream your Tunarr live TV channels onto a Nintendo Wii with a classic 90s/2000s Cable TV Guide, live PiP preview, channel surfing, and hardware GX YUV decoding via the WiiTunarr Companion Bridge.</long_description>
 </app>
