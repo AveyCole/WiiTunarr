@@ -18,6 +18,8 @@ you want fullscreen startup. This source does not format disks or flash firmware
 In Connection settings enter YOUR bridge and Tunarr addresses. The public defaults
 are placeholders, not a preconfigured connection to anyone else's network.
 Presets, editable projects and browser data stay under your local user account.
+The top-right header shows this device's battery/charging state, date and live
+local clock. Before using launch.sh directly, run `chmod +x launch.sh`.
 Alt+F4 exits for maintenance; closing the console does not stop broadcasts or
 queued marathons running on the PC bridge. Never store passwords in public source.
 

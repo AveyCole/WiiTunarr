@@ -14,6 +14,7 @@ def png(im):
     return buf.getvalue()
 clear=png(Image.new('RGBA',SIZE))
 active=None
+animation=None
 remote_control=None
 
 IMAGE_PANEL=(560,238,840,510)
@@ -82,12 +83,18 @@ def render(text,picture=None):
     label(589,'REGULAR PROGRAMMING INTERRUPTED',30)
     return im
 
+def current_frame():
+    picture=active;loop=animation
+    if picture and loop:
+        return __import__('base64').b64decode(loop['frames'][int(max(0,time.time()-loop['start'])*loop['fps'])%len(loop['frames'])])
+    return picture
+
 def feed(proc,read=None):
     # One private, timestamped control stream per tuner. Video carries alpha,
     # mono PCM carries the program audio gain. Neither uses a network port.
     try:
         with proc.stdin as pipe, av.open(pipe,'w',format='nut',options={'flush_packets':'1'}) as mux:
-            video=mux.add_stream('png',rate=5)
+            video=mux.add_stream('png',rate=10)
             video.width,video.height=SIZE
             video.pix_fmt='rgba'
             audio=mux.add_stream('pcm_s16le',rate=48000)
@@ -97,14 +104,14 @@ def feed(proc,read=None):
             player=broadcast_audio.Player()
             i=0
             while proc.poll() is None:
-                picture=read() if read else active
-                sound=player.chunk((relay.current_audio() if read else broadcast_audio.current) if picture else None)
-                for stream,data,scale in ((video,picture or clear,5),(audio,(b'\0\0' if picture else b'\xff\x7f')*9600,48000),(announcement,sound,48000)):
+                picture=read() if read else current_frame()
+                sound=player.chunk((relay.current_audio() if read else broadcast_audio.current) if picture else None,count=4800)
+                for stream,data,scale in ((video,picture or clear,10),(audio,(b'\0\0' if picture else b'\xff\x7f')*4800,48000),(announcement,sound,48000)):
                     packet=av.Packet(data)
                     packet.stream=stream
                     packet.time_base=Fraction(1,scale)
-                    packet.duration=scale//5
-                    packet.pts=packet.dts=i*(scale//5)
+                    packet.duration=scale//10
+                    packet.pts=packet.dts=i*(scale//10)
                     mux.mux(packet)
                 i+=1
     except Exception as e:
@@ -259,7 +266,7 @@ def panel(manager,tunarr,host,port):
         return broadcast_audio.prepare({'mode':mode,'volume':sound_level.get(),'loop':sound_repeat.get(),'data':custom_sound or ''})
     def pulse():
         if active and scope.get():
-            try:relay.publish(active)
+            try:relay.publish(current_frame(),animation) if animation else relay.publish(active)
             except OSError:state.config(text='Relay unavailable    /    Wii bridge only')
         root.after(1500,pulse)
     root.after(1500,pulse)
@@ -278,13 +285,15 @@ def panel(manager,tunarr,host,port):
         refresh()
         refresh_full()
     def broadcast(img,kind):
-        global active
+        global active,animation
         target='Wii bridge + Tunarr / Plex Live TV' if scope.get() else 'Wii bridge only'
         if messagebox.askyesno('Interrupt programming?',f'Display this {kind} and mute program audio until restored?\n'+target,default='no',parent=root):
             try:sound=selected_sound()
             except ValueError as exc:
                 messagebox.showerror('Cannot use sound',str(exc),parent=root);return
             broadcast_audio.set_current(sound)
+            animation=None
+            if remote_control:remote_control.animation=None;remote_control.remote_active=False
             active=png(img)
             for widget in (option,box,enable_picture,browse_bulletin,browse_full,fit,go,full_go):widget.config(state='disabled')
             # Publish immediately; the existing heartbeat keeps the relay alive.
@@ -357,7 +366,7 @@ def panel(manager,tunarr,host,port):
             if not tunarr.demo:
                 try:
                     with urllib.request.urlopen('http://127.0.0.1:8000/api/ffmpeg-settings',timeout=2) as settings:
-                        ready=json.load(settings)['ffmpegExecutablePath'].lower().endswith(('tunarrrelay.exe','tunarrrelaynative.exe','tunarrrelaysound.exe'))
+                        ready=json.load(settings)['ffmpegExecutablePath'].lower().endswith(('tunarrrelay.exe','tunarrrelaynative.exe','tunarrrelaysound.exe','tunarrrelayanimated.exe'))
                 except Exception:pass
             msg='Demo mode' if tunarr.demo else 'Tunarr connected'
         except Exception:
@@ -449,3 +458,4 @@ def panel(manager,tunarr,host,port):
         icon.stop()
         worker.join(2)
         if active and scope.get():relay.publish(None)
+

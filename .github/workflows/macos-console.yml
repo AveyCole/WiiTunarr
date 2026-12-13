@@ -1,0 +1,31 @@
+name: Build macOS Broadcast Console
+on:
+  push:
+    branches: [console-macos-timed]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            architecture: arm64
+          - runner: macos-15-intel
+            architecture: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and test native application
+        run: bash macos/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WiiTunarr-Console-macOS-${{ matrix.architecture }}
+          path: dist/WiiTunarr-Console-macOS-*.zip
+          if-no-files-found: error

@@ -31,7 +31,7 @@ class Handler(BaseHTTPRequestHandler):
     body=self.rfile.read(length)
    if path in ('/','/icon.png') and self.command=='GET':
     name='index.html' if path=='/' else 'icon.png';return self.reply(200,'text/html; charset=utf-8' if path=='/' else 'image/png',(ROOT/name).read_bytes())
-   if path in ('/editor.js','/scheduling.js') and self.command=='GET':return self.reply(200,'application/javascript; charset=utf-8',(ROOT/path[1:]).read_bytes())
+   if path in ('/editor.js', '/scheduling.js', '/broadcast-monitor.js', '/console-fx.js', '/loom-variants.js', '/loom-extra.js', '/loom-rack.js', '/loom-organic.js', '/loom-transitions.js', '/loom-editor.js') and self.command=='GET':return self.reply(200,'application/javascript; charset=utf-8',(ROOT/path[1:]).read_bytes())
    if path.startswith('/fonts/') and self.command=='GET':
     folder=(ROOT/'fonts').resolve();file=(folder/path[len('/fonts/'):]).resolve()
     if not file.is_relative_to(folder) or not file.is_file():return self.reply(404,'application/json',{'error':'Font not found'})
@@ -44,6 +44,14 @@ class Handler(BaseHTTPRequestHandler):
      if not isinstance(project,dict) or len(project.get('layers',[]))>30 or not 256<=project.get('width',896)<=2048 or not 192<=project.get('height',672)<=2048:raise ValueError('Invalid editor project.')
      tmp=file.with_suffix('.tmp');tmp.write_text(json.dumps(project));tmp.replace(file)
     return self.reply(200,'application/json',json.loads(file.read_text()) if file.exists() else None)
+   if path=='/device/status' and self.command=='GET':
+    batteries=[]
+    for supply in Path('/sys/class/power_supply').glob('*'):
+     try:
+      if (supply/'type').read_text().strip()!='Battery':continue
+      batteries.append({'percent':max(0,min(100,int((supply/'capacity').read_text().strip()))),'status':(supply/'status').read_text().strip()})
+     except (OSError,ValueError):continue
+    return self.reply(200,'application/json',{'battery':batteries[0] if batteries else None})
    if path=='/settings':
     if body:
      new=json.loads(body)

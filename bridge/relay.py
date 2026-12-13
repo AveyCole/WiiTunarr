@@ -1,3 +1,4 @@
+import base64
 import os,sys,subprocess,time,threading,ctypes,re,json
 import broadcast_audio
 from pathlib import Path
@@ -8,10 +9,20 @@ STATE=Path(os.environ['LOCALAPPDATA'])/'WiiTunarr'/'bulletin.png'
 
 _publish_lock=threading.RLock()
 
-def publish(data):
-    with _publish_lock:_publish(data)
+def publish(data,animation=None):
+    with _publish_lock:_publish(data,animation)
 
-def _publish(data):
+def _publish(data,animation=None):
+    if data:STATE.parent.mkdir(exist_ok=True,parents=True)
+    animation_path=STATE.with_suffix('.animation.json')
+    if data and animation:
+        # A heartbeat only renews the image lease; write the loop once per broadcast.
+        marker=animation.get('start')
+        if getattr(_publish,'animation_marker',None)!=marker or not animation_path.exists():
+            tmp_animation=animation_path.with_suffix('.tmp')
+            tmp_animation.write_text(json.dumps(animation));os.replace(tmp_animation,animation_path)
+            _publish.animation_marker=marker
+    else:animation_path.unlink(missing_ok=True)
     if data:
         STATE.parent.mkdir(exist_ok=True,parents=True)
         tmp=STATE.with_suffix('.tmp')
@@ -28,6 +39,13 @@ def _publish(data):
 def current():
     try:
         if time.time()-STATE.stat().st_mtime<6:
+            p=STATE.with_suffix('.animation.json')
+            try:
+                stamp=p.stat().st_mtime_ns
+                if getattr(current,'stamp',None)!=stamp:
+                    spec=json.loads(p.read_text());current.frames=[base64.b64decode(f) for f in spec['frames']];current.fps=spec['fps'];current.start=spec['start'];current.stamp=stamp
+                return current.frames[int(max(0,time.time()-current.start)*current.fps)%len(current.frames)]
+            except (OSError,ValueError,KeyError,IndexError):pass
             return STATE.read_bytes()
     except OSError:pass
     return None

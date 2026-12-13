@@ -44,3 +44,6 @@ bridge/FFmpeg-download/
 **/ffmpeg-before-*.json
 **/real-ffmpeg.txt
 public-packaged-validation.json
+
+macos/console.icns
+*.spec.local
