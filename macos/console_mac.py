@@ -1,5 +1,5 @@
 """Native macOS remote console. Processing and broadcast timers stay on the PC."""
-import base64, io, json, os, sys, threading, urllib.parse, urllib.request
+import base64, io, json, os, sys, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 import objc
 from AppKit import (NSApplication, NSWindow, NSTabView, NSTabViewItem, NSView,
@@ -22,6 +22,7 @@ server.ROOT=ROOT/'console'
 server.DATA=DATA;server.CONFIG=DATA/'config.json'
 server.settings={'bridge':'http://YOUR-PC:8099','tunarr':'http://YOUR-PC:8000'}
 if server.CONFIG.exists():server.settings.update(json.loads(server.CONFIG.read_text()))
+if '--self-test' in sys.argv:server.fetch=lambda url,payload=None:(200,'application/json',json.dumps({'active':False,'capabilities':{'timedBroadcast':True,'animatedBroadcast':True}}).encode())
 
 class ConsoleApp(NSObject):
     def applicationDidFinishLaunching_(self,notification):
@@ -61,7 +62,7 @@ class ConsoleApp(NSObject):
         return NSURLRequest.requestWithURL_(NSURL.URLWithString_(url))
     @objc.python_method
     def webview(self,frame,dashboard):
-        config=WKWebViewConfiguration.alloc().init()
+        config=WKWebViewConfiguration.alloc().init();config.setMediaTypesRequiringUserActionForPlayback_(3)
         config.setWebsiteDataStore_(WKWebsiteDataStore.defaultDataStore())
         if dashboard:config.userContentController().addScriptMessageHandler_name_(self,'console')
         else:
@@ -141,13 +142,25 @@ class ConsoleApp(NSObject):
     def webView_runJavaScriptTextInputPanelWithPrompt_defaultText_initiatedByFrame_completionHandler_(self,view,prompt,text,frame,done):
         a=NSAlert.alloc().init();a.setMessageText_(prompt);field=NSTextField.alloc().initWithFrame_(((0,0),(320,26)));field.setStringValue_(text or '');a.setAccessoryView_(field);a.addButtonWithTitle_('OK');a.addButtonWithTitle_('Cancel');done(field.stringValue() if a.runModal()==1000 else None)
     def selfTest_(self,timer):
-        script="JSON.stringify({title:document.title,duration:!!document.getElementById('broadcastDuration'),animation:!!document.getElementById('animateLoom'),monitor:!!document.getElementById('onAirFrame'),loom:typeof createLoomProcessor==='function',editor:typeof applyEditor==='function'})"
+        self.testDeadline=time.monotonic()+90
+        script="""(async()=>{try{
+         await openEditor(document.querySelector('nav button[onclick*=openEditor]'));
+         await addText();editor.layers[0].text='Broadcast Console';motionStarter();editor.loopSeconds=4;
+         await applyEditor();let distinct=new Set(animationData.frames).size;
+         if(distinct<10)throw Error('Animation is static');
+         let png=await exportEdited();if(atob(png).slice(1,4)!=='PNG')throw Error('Image export failed');
+         window.macCheck={passed:true,duration:!!document.getElementById('broadcastDuration'),monitor:!!document.getElementById('onAirFrame'),fontFamilies:editor.fonts.length,animationFrames:animationData.frames.length,distinctFrames:distinct};
+        }catch(e){window.macCheck={passed:false,error:e.message}}})();"""
+        self.dashboard.evaluateJavaScript_completionHandler_(script,None)
+        self.timer=NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(1,self,'pollSelfTest:',None,True)
+    def pollSelfTest_(self,timer):
         def done(value,error):
-            result=json.loads(str(value)) if value and not error else {'error':str(error)}
-            print(json.dumps(result),flush=True)
-            passed=all(result.get(key) for key in ('duration','animation','monitor','loom','editor'))
-            self.http.shutdown();os._exit(0 if passed else 1)
-        self.dashboard.evaluateJavaScript_completionHandler_(script,done)
+            if not value or str(value)=='null':
+                if time.monotonic()<self.testDeadline:return
+                result={'passed':False,'error':'Native editor smoke test timed out'}
+            else:result=json.loads(str(value)) if not error else {'passed':False,'error':str(error)}
+            print(json.dumps(result),flush=True);self.http.shutdown();os._exit(0 if result.get('passed') else 1)
+        self.dashboard.evaluateJavaScript_completionHandler_('JSON.stringify(window.macCheck||null)',done)
     def applicationShouldTerminateAfterLastWindowClosed_(self,app):return True
     def applicationWillTerminate_(self,notification):self.http.shutdown()
 

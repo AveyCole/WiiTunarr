@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small local controller service; no third-party Python dependencies."""
-import json,os,socket,urllib.request,urllib.error,urllib.parse
+import json,os,socket,sys,subprocess,re,urllib.request,urllib.error,urllib.parse
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 
@@ -51,6 +51,11 @@ class Handler(BaseHTTPRequestHandler):
       if (supply/'type').read_text().strip()!='Battery':continue
       batteries.append({'percent':max(0,min(100,int((supply/'capacity').read_text().strip()))),'status':(supply/'status').read_text().strip()})
      except (OSError,ValueError):continue
+    if not batteries and sys.platform=='darwin':
+     try:
+      state=subprocess.check_output(['/usr/bin/pmset','-g','batt'],text=True,timeout=3);match=re.search(r'(\d+)%;\s*([^;]+)',state)
+      if match:batteries.append({'percent':int(match.group(1)),'status':'Charging' if 'charging'==match.group(2).strip() else 'Full' if 'charged'==match.group(2).strip() else 'Discharging'})
+     except (OSError,subprocess.SubprocessError):pass
     return self.reply(200,'application/json',{'battery':batteries[0] if batteries else None})
    if path=='/settings':
     if body:
