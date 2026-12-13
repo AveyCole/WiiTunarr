@@ -8,6 +8,27 @@ Turn a modded Nintendo Wii hooked up to a 4:3 CRT TV into a nostalgic 90s/2000s 
 
 ---
 
+## Full Windows bridge and broadcast console (v1.6.0)
+
+The current Windows companion is **WiiTunarrTray.exe** in
+**WiiTunarr-v1.6.0-Windows.zip**. Extract the whole folder; keep `_internal`
+beside the executable. It includes text emergency bulletins, an optional bordered
+image panel, image-only broadcasts, quiet/custom broadcast audio, volume/repeat,
+tray operation, viewer status, mobile control and a PC-side marathon scheduler.
+The compatible Wii SD/channel downloads remain v1.5.0.
+
+- **Windows setup and broadcasting:** [bridge/README.md](bridge/README.md)
+- **Android remote:** [mobile-android/README.md](mobile-android/README.md)
+- **Dedicated Linux console, image browser and 191-font editor:** [console/README.md](console/README.md)
+
+**Privacy:** Releases contain generic defaults, not the developer's network
+addresses, Wi-Fi information, credentials or saved library configuration.
+Each installation discovers/configures its own server. Configuration, presets,
+marathon backups and selected media remain on that installation. Downloading the
+app grants no access to the developer's network or Tailscale account. The console
+ZIP is generic application code/assets, not a personalized Chromebook disk image;
+no browser profiles, network profiles or SSH setup are shipped.
+
 ## Stream recovery (v1.4.1)
 
 Both editions automatically retry failed streams with delays of 2, 4, 8, then
@@ -36,12 +57,12 @@ tests and native C tests pass; physical Wii recovery remains unverified.
 
 ### 1. Download the Latest Release
 Grab the prebuilt files from the [**Releases**](https://github.com/AveyCole/WiiTunarr/releases) page:
-- `WiiTunarr-v1.5.0-Wii-SD.zip` — extract `apps/wiitunarr/` to the root of your Wii SD card.
-- `WiiTunarr_Channel_TUNR.wad` — *optional* Wii Menu channel (see [Wii Menu Channel](#wii-menu-channel)).
-- `WiiTunarrBridge.exe` — run on your Windows PC (requires `ffmpeg` in `PATH` or `ffmpeg.exe` placed right next to `WiiTunarrBridge.exe`).
+- [WiiTunarr-v1.5.0-Wii-SD.zip](https://github.com/AveyCole/WiiTunarr/releases/download/v1.5.0/WiiTunarr-v1.5.0-Wii-SD.zip) — extract `apps/wiitunarr/` to the root of your Wii SD card.
+- [WiiTunarr_Channel_TUNR.wad](https://github.com/AveyCole/WiiTunarr/releases/download/v1.5.0/WiiTunarr_Channel_TUNR.wad) — *optional* Wii Menu channel (see [Wii Menu Channel](#wii-menu-channel)).
+- `WiiTunarr-v1.6.0-Windows.zip` — extract the whole folder and run `WiiTunarrTray.exe`; FFmpeg setup is described in [bridge/README.md](bridge/README.md).
 
 ### 2. Start the Bridge on Your PC
-Double-click **`WiiTunarrBridge.exe`**:
+Double-click **`WiiTunarrTray.exe`** from the extracted Windows folder:
 - Automatically finds your Tunarr server on `localhost` or your local `/24` network and saves it to `bridge.ini`.
 - Responds to automatic Wii LAN discovery pings on UDP port `8099`.
 - *(Allow it through Windows Defender Firewall when prompted so your Wii can connect over Wi-Fi.)*

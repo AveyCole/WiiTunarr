@@ -25,7 +25,7 @@ SD:\apps\wiitunarr_direct\icon.png
 ```
 *(Optional)* Pre-configure your Tunarr LAN IP in `SD:\apps\wiitunarr_direct\config.ini`:
 ```ini
-host=192.168.1.50
+host=YOUR_TUNARR_IP
 port=8000
 aspect=fit
 ```

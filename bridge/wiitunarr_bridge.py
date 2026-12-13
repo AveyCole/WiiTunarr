@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
-from collections import deque
 import configparser
 import datetime
 import ipaddress
@@ -73,7 +72,7 @@ def parse_xmltv_time(ts: str) -> Optional[int]:
     if not ts:
         return None
     ts = ts.strip()
-    m = re.fullmatch(r"(\d{14})(?:\s*([+-]\d{4}))?", ts)
+    m = re.match(r"^(\d{14})(?:\s*([+-]\d{4}))?", ts)
     if not m:
         return None
     dt_str, tz_str = m.group(1), m.group(2)
@@ -85,8 +84,6 @@ def parse_xmltv_time(ts: str) -> Optional[int]:
         sign = 1 if tz_str[0] == "+" else -1
         hh = int(tz_str[1:3])
         mm = int(tz_str[3:5])
-        if hh > 23 or mm > 59:
-            return None
         tz = datetime.timezone(datetime.timedelta(seconds=sign * (hh * 3600 + mm * 60)))
         dt = dt.replace(tzinfo=tz)
         return int(dt.timestamp())
@@ -385,10 +382,9 @@ DEMO_CHANNELS = [
 
 
 class TunarrClient:
-    def __init__(self, base_url: str, demo: bool = False, cache_ttl: float = 25.0, scan_lan: bool = True):
+    def __init__(self, base_url: str, demo: bool = False, cache_ttl: float = 25.0):
         self.base_url = base_url.rstrip("/")
         self.demo = demo
-        self.scan_lan = scan_lan
         self.cache_ttl = cache_ttl
         self._lock = threading.Lock()
         self._cached_at = 0.0
@@ -618,7 +614,7 @@ class TunarrClient:
                         "subtitle": "Live Broadcast",
                         "desc": "No guide data available for this channel.",
                     })
-            programs[cid] = plist[:8]
+            programs[cid] = plist[:12]
 
         self._stream_urls = stream_urls
         return {
@@ -643,7 +639,7 @@ class TunarrClient:
                     guide = self._fetch_tunarr_guide()
                 except Exception:
                     # Auto re-discover Tunarr if saved/default URL stopped responding
-                    found = discover_tunarr(preferred_url=None, scan_lan=self.scan_lan)
+                    found = discover_tunarr(preferred_url=None, scan_lan=True)
                     if found and found != self.base_url:
                         self.base_url = found.rstrip("/")
                         guide = self._fetch_tunarr_guide()
@@ -658,7 +654,7 @@ class TunarrClient:
             for ch in DEMO_CHANNELS:
                 if ch["id"] == channel_id or str(ch["number"]) == channel_id:
                     return ("demo", ch)
-            return ("demo", None)
+            return ("demo", DEMO_CHANNELS[0])
         if not self._stream_urls:
             self.get_guide(force=True)
         url = self._stream_urls.get(channel_id)
@@ -671,6 +667,8 @@ class TunarrClient:
 # Active FFmpeg process tracker (1 active tuner per Wii IP for snappy surfing)
 # ---------------------------------------------------------------------------
 
+import bulletin
+
 class StreamManager:
     def __init__(self, ffmpeg_bin: str, width: int, height: int, fps: str, vbitrate: str, abitrate: str):
         self.ffmpeg_bin = ffmpeg_bin
@@ -681,13 +679,6 @@ class StreamManager:
         self.abitrate = abitrate
         self._lock = threading.Lock()
         self._active_by_client: Dict[str, subprocess.Popen] = {}
-        self._requests = {}
-
-    def begin_request(self, client_ip):
-        token = object()
-        with self._lock:
-            self._requests[client_ip] = token
-        return token
 
     def stop_client(self, client_ip: str) -> None:
         with self._lock:
@@ -699,7 +690,6 @@ class StreamManager:
         with self._lock:
             procs = list(self._active_by_client.values())
             self._active_by_client.clear()
-            self._requests.clear()
         for proc in procs:
             self._kill_proc(proc)
 
@@ -713,7 +703,6 @@ class StreamManager:
         except Exception:
             try:
                 proc.kill()
-                proc.wait(timeout=1.0)
             except Exception:
                 pass
 
@@ -762,7 +751,7 @@ class StreamManager:
             if ".m3u8" not in url.lower() and "mode=hls" not in url.lower():
                 cmd += ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "3"]
             cmd += [
-                "-rw_timeout", "15000000",
+                "-user_agent", "WiiTunarrBridge/1.0",
                 "-i", url,
                 "-ss", "0.5",        # Trim live-TS/HLS startup keyframe skew so V & A start aligned (<15ms)
                 "-map", "0:v:0",
@@ -792,7 +781,7 @@ class StreamManager:
             "-flush_packets", "1",
             "pipe:1",
         ]
-        return cmd
+        return bulletin.attach(cmd,w,h,source_kind=="demo")
 
     def start_stream(
         self,
@@ -801,33 +790,32 @@ class StreamManager:
         source_info: Dict[str, Any],
         aspect: str = "fit",
         res: str = "std",
-        request_token=None,
     ) -> subprocess.Popen:
+        # Stop any previous channel for this Wii so channel surfing is instant
+        self.stop_client(client_ip)
         cmd = self.build_ffmpeg_cmd(source_kind, source_info, aspect=aspect, res=res)
-        # Serialize replacement: simultaneous requests must never orphan a tuner.
-        with self._lock:
-            if request_token is not None and self._requests.get(client_ip) is not request_token:
-                raise RuntimeError("Tune request superseded")
-            old = self._active_by_client.pop(client_ip, None)
-            if old is not None:
-                self._kill_proc(old)
-            proc = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            self._active_by_client[client_ip] = proc
-        proc.stream_errors = deque(maxlen=12)
-        def drain_errors():
+        print(f"[stream] {client_ip} -> {' '.join(cmd[:14])} ...", flush=True)
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.PIPE, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0),
+            bufsize=0,
+        )
+        threading.Thread(target=bulletin.feed,args=(proc,),daemon=True).start()
+        # Drain stderr asynchronously so FFmpeg never blocks and errors stay visible
+        def _drain_stderr(p: subprocess.Popen) -> None:
+            assert p.stderr is not None
             try:
-                while True:
-                    line = proc.stderr.readline(1024)
-                    if not line:
-                        break
-                    proc.stream_errors.append(line.decode("utf-8", errors="replace").strip())
-            finally:
-                proc.stderr.close()
-        threading.Thread(target=drain_errors, daemon=True).start()
-        print(f"[stream] {client_ip} tuned", flush=True)
+                for raw_line in iter(p.stderr.readline, b""):
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if line:
+                        print(f"[ffmpeg] {line}", flush=True)
+            except Exception:
+                pass
+        threading.Thread(target=_drain_stderr, args=(proc,), daemon=True).start()
+        with self._lock:
+            self._active_by_client[client_ip] = proc
         return proc
 
     def release_proc(self, client_ip: str, proc: subprocess.Popen) -> None:
@@ -848,9 +836,18 @@ class BridgeHTTPServer(ThreadingHTTPServer):
     def __init__(self, server_address, handler_class, tunarr: TunarrClient, streams: StreamManager):
         self.tunarr = tunarr
         self.streams = streams
-        self.stream_timeout = 15.0
-        self.startup_timeout = 30.0
         super().__init__(server_address, handler_class)
+        from mobile_api import AnnouncementControl
+        self.announcements = AnnouncementControl()
+        import marathon
+        self.marathons = marathon.Marathon(base=tunarr.base_url)
+        self.marathon_stop = threading.Event()
+        if not tunarr.demo:threading.Thread(target=marathon.work,args=(self.marathons,self.marathon_stop),daemon=True).start()
+
+    def server_close(self):
+        if hasattr(self,'marathon_stop'): self.marathon_stop.set()
+        if hasattr(self, 'announcements'): self.announcements.close()
+        super().server_close()
 
 
 class BridgeHandler(BaseHTTPRequestHandler):
@@ -868,10 +865,30 @@ class BridgeHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def do_POST(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if path.startswith('/api/marathon/'):
+            import marathon
+            marathon.handle(self,self.server.marathons)
+            return
+        if path.startswith('/api/announcement'):
+            import mobile_api
+            mobile_api.handle(self, path)
+        else:
+            self._send_bytes(404, 'application/json', b'{"error":"Not found"}')
+
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+        if path.startswith('/api/marathon/'):
+            import marathon
+            marathon.handle(self,self.server.marathons)
+            return
+        if path.startswith('/api/announcement'):
+            import mobile_api
+            mobile_api.handle(self, path)
+            return
 
         if path in ("/", "/api/health"):
             try:
@@ -938,89 +955,70 @@ class BridgeHandler(BaseHTTPRequestHandler):
         streams: StreamManager = self.server.streams # type: ignore[attr-defined]
         client_ip = self.client_address[0]
 
-        if aspect not in ("fit", "crop", "stretch") or res not in ("std", "low"):
-            self._send_bytes(400, "text/plain", b"Invalid aspect or resolution\n")
-            return
-        self.connection.settimeout(10.0)
-        token = streams.begin_request(client_ip)
         try:
             kind, info = tunarr.get_stream_source(channel_id)
             if info is None:
                 self._send_bytes(404, "text/plain", b"Unknown channel\n")
                 return
         except Exception as exc:
-            self._send_bytes(502, "text/plain", f"Stream error: {exc}\n".encode())
+            self._send_bytes(502, "text/plain", f"Stream error: {exc}\n".encode("utf-8"))
             return
-        candidates = [info]
+
+        # Build candidate source list: if Tunarr gave streamMode=hls, also allow automatic
+        # fallback to streamMode=mpegts (or vice-versa) if Tunarr returns a 5XX error.
+        candidates: List[Dict[str, Any]] = [info]
         if kind == "url":
-            url = info["url"]
-            if "streamMode=hls" in url:
-                candidates.append({"url": url.replace("streamMode=hls", "streamMode=mpegts")})
-            elif "streamMode=mpegts" in url:
-                candidates.append({"url": url.replace("streamMode=mpegts", "streamMode=hls")})
-        for index, candidate in enumerate(candidates):
+            u = info["url"]
+            if "streamMode=hls" in u:
+                candidates.append({"url": u.replace("streamMode=hls", "streamMode=mpegts")})
+            elif "streamMode=mpegts" in u:
+                candidates.append({"url": u.replace("streamMode=mpegts", "streamMode=hls")})
+
+        proc: Optional[subprocess.Popen] = None
+        first_chunk = b""
+
+        for idx, cand in enumerate(candidates):
             try:
-                proc = streams.start_stream(client_ip, kind, candidate, aspect=aspect, res=res, request_token=token)
+                proc = streams.start_stream(client_ip, kind, cand, aspect=aspect, res=res)
+                proc.channel_id=channel_id
+                assert proc.stdout is not None
+                first_chunk = os.read(proc.stdout.fileno(), 16384)
+                if first_chunk:
+                    break
+                streams.release_proc(client_ip, proc)
+                proc = None
+                if idx + 1 < len(candidates):
+                    print(f"[stream] Retrying channel {channel_id} with alternate Tunarr streamMode...", flush=True)
             except Exception as exc:
-                if index + 1 < len(candidates):
-                    continue
-                self._send_bytes(502, "text/plain", b"Cannot start transcoder; Wii will retry automatically\n")
-                return
-            if self._serve_encoder(channel_id, client_ip, proc, index + 1 == len(candidates)):
-                return
+                if proc is not None:
+                    streams.release_proc(client_ip, proc)
+                    proc = None
+                print(f"[stream] Start error: {exc}", flush=True)
 
-    def _serve_encoder(self, channel_id, client_ip, proc, last_candidate):
-        streams = self.server.streams
+        if proc is None or not first_chunk:
+            self._send_bytes(502, "text/plain", b"Tunarr returned no stream data (check Tunarr logs)\n")
+            return
+
+        self.send_response(200)
+        self.send_header("Content-Type", "video/mpeg")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
         assert proc.stdout is not None
-        finished = threading.Event()
-        last_output = [time.monotonic()]
-        started = threading.Event()
-        timed_out = threading.Event()
-
-        # A blocked pipe read cannot use socket timeouts. Kill a stalled encoder
-        # to unblock it, both before the first byte and during live playback.
-        def watchdog():
-            while not finished.wait(0.1):
-                if time.monotonic() - last_output[0] >= (self.server.stream_timeout if started.is_set() else self.server.startup_timeout):
-                    timed_out.set()
-                    streams._kill_proc(proc)
-                    return
-        watcher = threading.Thread(target=watchdog, daemon=True)
-        watcher.start()
+        fd = proc.stdout.fileno()
         try:
-            first = proc.stdout.read(16384)
-            if not first:
-                reason = "Upstream stream timed out" if timed_out.is_set() else "Transcoder failed to start"
-                errors = " | ".join(list(getattr(proc, "stream_errors", ())))
-                print(f"[stream] {channel_id}: {reason}: {sanitize_ascii(errors, 600)}", flush=True)
-                if not last_candidate:
-                    return False
-                self._send_bytes(504 if timed_out.is_set() else 502, "text/plain",
-                                 (reason + "; Wii will retry automatically\n").encode())
-                return True
-            started.set()
-            last_output[0] = time.monotonic()
-            self.send_response(200)
-            self.send_header("Content-Type", "video/mpeg")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Connection", "close")
-            self.end_headers()
-            self.wfile.write(first)
+            self.wfile.write(first_chunk)
             while True:
-                chunk = proc.stdout.read(16384)
+                chunk = os.read(fd, 16384)
                 if not chunk:
                     break
-                last_output[0] = time.monotonic()
                 self.wfile.write(chunk)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
             pass
         finally:
-            finished.set()
-            watcher.join(timeout=2.0)
             streams.release_proc(client_ip, proc)
-            proc.stdout.close()
             print(f"[stream] {client_ip} closed channel {channel_id}", flush=True)
-        return True
 
 
 # ---------------------------------------------------------------------------
@@ -1041,7 +1039,12 @@ def main() -> None:
     parser.add_argument("--abitrate", default="128k", help="MP2 audio bitrate (default: 128k)")
     parser.add_argument("--ffmpeg", default="ffmpeg", help="Path to ffmpeg binary (default: ffmpeg)")
     parser.add_argument("--demo", action="store_true", help="Run with 8 built-in demo channels (no Tunarr required)")
+    parser.add_argument('--headless', action='store_true')
     args = parser.parse_args()
+    if sys.stdout is None:
+        logpath=os.path.join(os.environ.get('LOCALAPPDATA',app_dir()),'WiiTunarr','bridge.log')
+        os.makedirs(os.path.dirname(logpath),exist_ok=True)
+        sys.stdout=sys.stderr=open(logpath,'a',encoding='utf-8',buffering=1)
 
     tunarr_url = args.tunarr.strip()
     if not args.demo:
@@ -1063,7 +1066,7 @@ def main() -> None:
         print("=" * 60, flush=True)
         ffmpeg_path = args.ffmpeg
 
-    tunarr = TunarrClient(base_url=tunarr_url, demo=args.demo, scan_lan=not args.no_scan)
+    tunarr = TunarrClient(base_url=tunarr_url, demo=args.demo)
     streams = StreamManager(
         ffmpeg_bin=ffmpeg_path,
         width=args.width,
@@ -1073,7 +1076,12 @@ def main() -> None:
         abitrate=args.abitrate,
     )
 
-    httpd = BridgeHTTPServer((args.host, args.port), BridgeHandler, tunarr, streams)
+    try:
+        httpd = BridgeHTTPServer((args.host, args.port), BridgeHandler, tunarr, streams)
+    except OSError as exc:
+        if args.headless: raise
+        bulletin.messagebox.showerror("WiiTunarr",f"Cannot open port {args.port}. Close the other bridge after viewing ends, then reopen this version.\n{exc}")
+        return
     lan_ip = get_local_lan_ip()
     stop_event = threading.Event()
     start_udp_beacon(args.port, stop_event)
@@ -1089,7 +1097,7 @@ def main() -> None:
 
     mode_str = "DEMO MODE (8 simulated channels)" if args.demo else f"TUNARR ({tunarr.base_url})"
     print("=" * 60)
-    print("  WiiTunarr Companion Bridge v1.4.1 (Stream Recovery)")
+    print("  WiiTunarr Companion Bridge v1.6.0 (Broadcast Studio)")
     print("=" * 60)
     print(f"  Mode       : {mode_str}")
     print(f"  FFmpeg     : {ffmpeg_path}")
@@ -1102,7 +1110,12 @@ def main() -> None:
     print("=" * 60, flush=True)
 
     try:
-        httpd.serve_forever()
+        if args.headless:
+            httpd.serve_forever()
+        else:
+            threading.Thread(target=httpd.serve_forever,daemon=True).start()
+            bulletin.panel(streams,tunarr,lan_ip,args.port)
+            httpd.shutdown()
     finally:
         stop_event.set()
         streams.stop_all()

@@ -21,3 +21,26 @@ CODEX_HANDOFF.md
 *.zip
 .DS_Store
 Thumbs.db
+
+# Local bridge/console state and build output
+**/bridge.ini
+**/config.json
+**/presets.json
+**/jobs.json
+**/mobile-pairing.json
+**/signing.properties
+**/*.jks
+**/*.keystore
+**/local.properties
+**/.gradle/
+**/build/
+**/dist/
+**/__pycache__/
+console/font-tree.json
+console/fonts/*/
+
+bridge/*.exe
+bridge/FFmpeg-download/
+**/ffmpeg-before-*.json
+**/real-ffmpeg.txt
+public-packaged-validation.json
