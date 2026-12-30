@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+  <name>WiiFlix</name>
+  <coder>AveyCole</coder>
+  <version>1.15.0-rc.1</version>
+  <short_description>Tunarr Live TV and Plex On Demand</short_description>
+  <long_description>Watch your Tunarr channels and browse your Plex library through your WiiFlix bridge. Press 1 to open the quick menu. Set the bridge address in Settings.</long_description>
+</app>

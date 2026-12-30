@@ -881,6 +881,9 @@ class BridgeHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         qs = urllib.parse.parse_qs(parsed.query)
+        import ondemand_relay
+        if ondemand_relay.handle(self, path):
+            return
         if path.startswith('/api/marathon/'):
             import marathon
             marathon.handle(self,self.server.marathons)
